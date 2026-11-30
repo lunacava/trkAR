@@ -3507,11 +3507,60 @@ def _wrap(text, width):
     return [text[i:i + width] for i in range(0, len(text), width)] or [""]
 
 
+# 実写を映す板 (深度のスクリーン以外)
+VIDEO_PLATE_NAMES = ("trkAR Camera Screen", "trkAR NDI Screen")
+# アドオンが自分で隠した印 (これが付いたものだけを表示に戻す。手で隠したものは戻さない)
+AUTO_HIDDEN = "trkar_auto_hidden"
+
+
+def _set_auto_hidden(obj, hidden):
+    if hidden:
+        if not obj.hide_viewport:
+            obj.hide_viewport = obj.hide_render = True
+            obj[AUTO_HIDDEN] = True
+    elif obj.get(AUTO_HIDDEN):
+        obj.hide_viewport = obj.hide_render = False
+        del obj[AUTO_HIDDEN]
+
+
+def _shown(obj):
+    """手でもアドオンでも隠していないか (アウトライナーの目のアイコンも見る)"""
+    try:
+        eye = obj.hide_get()
+    except RuntimeError:  # ビューレイヤーに無い
+        eye = True
+    return not obj.hide_viewport and not eye
+
+
+def _one_video_screen():
+    """実写が 2 枚に出ないようにする (2026-11-30)。深度のスクリーンも、深度を止めたあとは実写を映す板として残るので、
+    カメラの前の板があると同じ人が 2 枚に出る。後ろのカメラでは画角が同じで重なって見えないが、前面カメラでは
+    深度 (TrueDepth、4:3) と実写 (16:9) の画角が違い、ずれて二重に見えた。
+    深度を受けている間は深度のスクリーンだけ、止めている間は、ほかに実写の板があればその板だけを出す"""
+    depth = bpy.data.objects.get(depth_input.OBJECT_NAME)
+    plates = [obj for obj in (bpy.data.objects.get(name) for name in VIDEO_PLATE_NAMES) if obj is not None]
+    if depth is None or not plates:
+        return
+    if depth_in.running:
+        _set_auto_hidden(depth, False)
+        for plate in plates:
+            _set_auto_hidden(plate, True)
+        return
+    for plate in plates:
+        _set_auto_hidden(plate, False)
+    # 手で隠していない板が 1 枚でもあれば、深度のスクリーンは隠す (板が全部隠れていれば深度のスクリーンで映す)
+    if any(_shown(plate) for plate in plates):
+        _set_auto_hidden(depth, True)
+    else:
+        _set_auto_hidden(depth, False)
+
+
 def _redraw_panels():
     try:
         # テイク再生中は録画したマスクをそのまま出す
         if not player.active:
             depth_in.idle_update(bpy.context.scene)
+            _one_video_screen()
     except Exception as exc:
         depth_in.last_error = str(exc)
     # 受信件数などのステータス表示を更新する

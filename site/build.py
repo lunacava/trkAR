@@ -12,6 +12,7 @@ ja/<page>.html と en/<page>.html に書き出す。根元の <page>.html は、
 from __future__ import annotations
 
 import html
+import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -88,6 +89,27 @@ FOOTER = {
     ),
 }
 
+# アクセス数 (GoatCounter。Cookie を使わず、訪れた人の端末に何も残さない。数えたものは ARtrk の tools/stats が日ごとに貯める)。
+# 数えるスクリプトは gc.zgo.at/count.js を assets/goatcounter-count.js に写して置く (よそのスクリプトを読まない。
+# 2026-12-15 に写した。sha256 792b7abd…)。自分の閲覧は、各ブラウザで一度 …/ja/index.html#toggle-goatcounter を開いて外す
+GOATCOUNTER = "https://trkar.goatcounter.com/count"
+
+
+def count_tag(prefix: str) -> str:
+    return f'<script data-goatcounter="{GOATCOUNTER}" src="{prefix}assets/goatcounter-count.js"'
+
+
+# ja/ と en/ のページ。根元のページ (言語へ案内する) から来たときは、根元のほうで数え終えているので数えない
+# (根元で数えないと、よそのサイトから来たのが分からなくなる: 案内したあとのリファラーは根元のページになる)
+def page_count_js(lang: str, page: str) -> str:
+    return (
+        "<script>(function(){var r=document.referrer,b=new URL('..',location.href).href;"
+        f"window.goatcounter={{path:'/{lang}/{page}.html',"
+        "no_onload:r.indexOf(b)===0&&!/^(ja|en)\\//.test(r.slice(b.length))}})()</script>\n"
+        + count_tag("../") + " async></script>"
+    )
+
+
 # 切り替えたときに選んだ言語を覚え、ページ内の位置 (#...) も持っていく
 SWITCH_JS = (
     "<script>document.querySelectorAll('.lang-switch a').forEach(function(a){"
@@ -148,15 +170,19 @@ def render(page: str, lang: str) -> str:
 {FOOTER[lang]}
 </footer>
 {SWITCH_JS}
+{page_count_js(lang, page)}
 </body>
 </html>
 """
 
 
 def redirect(page: str) -> str:
-    """根元の URL。前に選んだ言語 → ブラウザの言語 (ja なら ja、ほかは en) の順で決める。"""
+    """根元の URL。前に選んだ言語 → ブラウザの言語 (ja なら ja、ほかは en) の順で決める。
+    よそから来た分はここで数える (案内する先の ja/・en/ のページの名前で)。#toggle-goatcounter は
+    ここの count.js が切り替えるので、案内する先には持っていかない (持っていくと 2 回切り替わって戻る)。"""
     meta = PAGES[page]
     title = f'{meta["title"]["en"]} / {meta["title"]["ja"].removeprefix("trkAR — ")}'
+    titles = json.dumps(meta["title"], ensure_ascii=False)   # 数えるときのページの名前 (案内する先の言語のもの)
     return f"""<!doctype html>
 <html>
 <head>
@@ -164,9 +190,12 @@ def redirect(page: str) -> str:
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{html.escape(title)}</title>
 <meta name="description" content="{html.escape(meta["desc"]["en"])}">
+<script>window.goatcounter={{no_onload:true}}</script>
+{count_tag("")}></script>
 <script>(function(){{var l;try{{l=localStorage.getItem('trkar-lang')}}catch(e){{}}
 if(l!=='ja'&&l!=='en'){{var n=(navigator.languages&&navigator.languages[0])||navigator.language||'';l=/^ja\\b/i.test(n)?'ja':'en'}}
-location.replace(l+'/{page}.html'+location.search+location.hash)}})()</script>
+var h=location.hash;if(h==='#toggle-goatcounter')h='';else try{{goatcounter.count({{path:'/'+l+'/{page}.html',title:{titles}[l]}})}}catch(e){{}}
+location.replace(l+'/{page}.html'+location.search+h)}})()</script>
 <noscript><meta http-equiv="refresh" content="0; url=en/{page}.html"></noscript>
 {head_links(page, "")}
 </head>
